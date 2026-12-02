@@ -59,16 +59,6 @@
         <button class="secondary" id="exportBtn">تصدير Excel</button>
       </div>
     </div>
-    <label class="ios-toggle on-light" style="margin:4px 0 2px;max-width:300px;justify-content:space-between">
-      <span class="toggle-label">تضمين صور المنشآت في التصدير</span>
-      <input type="checkbox" id="includeEstPhotosToggle" checked />
-      <span class="toggle-slider"></span>
-    </label>
-    <label class="ios-toggle on-light" style="margin:6px 0 2px;max-width:300px;justify-content:space-between">
-      <span class="toggle-label">تضمين صور الرخص في التصدير</span>
-      <input type="checkbox" id="includeLicPhotosToggle" checked />
-      <span class="toggle-slider"></span>
-    </label>
     <div class="export-status" id="exportStatus" style="display:none"></div>
 
     <!-- شريط التبويبات: يظهر فقط عند الوصول من الوضع العادي (visits-view.html?...&tabs=1) -->
@@ -192,6 +182,27 @@
         <button id="editVisitBtn" class="secondary">تعديل</button>
         <button id="deleteVisitBtn" class="secondary" style="color:#b91c1c">حذف</button>
         <button class="secondary" id="closeDetailBtn">إغلاق</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- خيارات التصدير: تظهر بعد الضغط على "تصدير Excel"، والتصدير يبدأ من زر "تصدير" داخلها -->
+  <div class="modal-overlay" id="exportOptionsModal" style="display:none">
+    <div class="modal-box">
+      <h3>خيارات التصدير</h3>
+      <label class="ios-toggle on-light" style="margin:4px 0;justify-content:space-between">
+        <span class="toggle-label">تضمين صور المنشآت</span>
+        <input type="checkbox" id="includeEstPhotosToggle" />
+        <span class="toggle-slider"></span>
+      </label>
+      <label class="ios-toggle on-light" style="margin:10px 0 4px;justify-content:space-between">
+        <span class="toggle-label">تضمين صور الرخص</span>
+        <input type="checkbox" id="includeLicPhotosToggle" />
+        <span class="toggle-slider"></span>
+      </label>
+      <div class="modal-actions">
+        <button id="exportConfirmBtn">تصدير</button>
+        <button class="secondary" id="exportCancelBtn">إلغاء</button>
       </div>
     </div>
   </div>
@@ -719,7 +730,20 @@
       return `الفترة: ${period} | النطاق: ${areaName} | الحالة: ${statusName} | الحي: ${hoodName} | المفتش: ${inspectorName}`;
     }
 
-    document.getElementById("exportBtn").addEventListener("click", async () => {
+    // زر "تصدير Excel" يفتح نافذة خيارات الصور، والتصدير يبدأ من زر "تصدير" داخلها
+    const exportOptionsModal = document.getElementById("exportOptionsModal");
+    document.getElementById("exportBtn").addEventListener("click", () => {
+      if (getFilteredVisits().length === 0) {
+        alert("لا توجد زيارات مطابقة للفلترة الحالية لتصديرها");
+        return;
+      }
+      exportOptionsModal.style.display = "flex";
+    });
+    document.getElementById("exportCancelBtn").addEventListener("click", () => {
+      exportOptionsModal.style.display = "none";
+    });
+    document.getElementById("exportConfirmBtn").addEventListener("click", async () => {
+      exportOptionsModal.style.display = "none";
       const statusEl = document.getElementById("exportStatus");
       const btn = document.getElementById("exportBtn");
       const visitsToExport = getFilteredVisits(); // نصدّر بالضبط اللي ظاهر بالقائمة بعد الفلترة

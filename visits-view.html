@@ -171,6 +171,9 @@
           <select id="filterStatus"><option value="">كل الحالات</option></select>
           <select id="filterNeighborhood"><option value="">كل الأحياء</option></select>
         </div>
+        <!-- تصدير زياراتي (المعروضة بعد الفلترة) إلى Excel -->
+        <button type="button" class="secondary" id="exportBtn" style="width:100%;margin-bottom:12px">تصدير Excel</button>
+        <div class="export-status" id="exportStatus" style="display:none"></div>
         <div id="monthsList"></div>
       </div>
     </div>
@@ -213,6 +216,41 @@
       <div class="modal-actions">
         <button id="updateDateYesBtn">نعم، حدّث إلى الآن</button>
         <button class="secondary" id="updateDateNoBtn">لا، أبقِ التاريخ</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- سؤال تحديث موقع الزيارة: يظهر بعد سؤال التاريخ، وبنفس شرطه (تحوّل الحالة إلى "تمت الزيارة") -->
+  <div class="modal-overlay" id="updateLocationModal" style="display:none">
+    <div class="modal-box">
+      <h3>تحديث موقع الزيارة</h3>
+      <p style="margin:0 0 6px;line-height:1.8">هل تريد تحديث موقع الزيارة إلى موقعك الحالي؟</p>
+      <p style="margin:0;font-size:13px;color:var(--text-muted)">الموقع المسجّل: <span id="updateLocationCurrent"></span></p>
+      <p id="updateLocationStatus" style="margin:10px 0 0;font-size:13px;line-height:1.8;color:var(--text-muted)"></p>
+      <div class="modal-actions">
+        <button id="updateLocationYesBtn">نعم، حدّث إلى موقعي الحالي</button>
+        <button class="secondary" id="updateLocationNoBtn">لا، أبقِ الموقع</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- خيارات التصدير: تظهر بعد الضغط على "تصدير Excel"، والتصدير يبدأ من زر "تصدير" داخلها -->
+  <div class="modal-overlay" id="exportOptionsModal" style="display:none">
+    <div class="modal-box">
+      <h3>خيارات التصدير</h3>
+      <label class="ios-toggle on-light" style="margin:4px 0;justify-content:space-between">
+        <span class="toggle-label">تضمين صور المنشآت</span>
+        <input type="checkbox" id="includeEstPhotosToggle" />
+        <span class="toggle-slider"></span>
+      </label>
+      <label class="ios-toggle on-light" style="margin:10px 0 4px;justify-content:space-between">
+        <span class="toggle-label">تضمين صور الرخص</span>
+        <input type="checkbox" id="includeLicPhotosToggle" />
+        <span class="toggle-slider"></span>
+      </label>
+      <div class="modal-actions">
+        <button id="exportConfirmBtn">تصدير</button>
+        <button class="secondary" id="exportCancelBtn">إلغاء</button>
       </div>
     </div>
   </div>
@@ -574,6 +612,92 @@
         };
         yesBtn.onclick = () => finish(true);
         noBtn.onclick = () => finish(false);
+        modal.style.display = "flex";
+      });
+    }
+
+    // موقع الجهاز الحالي بأعلى دقة: نتتبّع GPS ونحتفظ بأدق قراءة (أقل accuracy)، ونتوقف مبكرًا إذا وصلت الدقة لـ 20 متر أو أقل،
+    // وإلا بعد 10 ثوانٍ. ترجع { lat, lng, accuracy } أو { error: "denied" | "unavailable" } لو ما وصلت أي قراءة
+    const LOCATION_MAX_WAIT_MS = 10000;
+    const LOCATION_GOOD_ENOUGH_M = 20;
+    const LOCATION_MAX_ACCURACY_M = 100; // أضعف من هذي الدقة ما نعتمدها حتى ما نستبدل موقعًا جيدًا بقراءة تقريبية
+    function getBestCurrentPosition() {
+      return new Promise((resolve) => {
+        if (!navigator.geolocation) return resolve({ error: "unavailable" });
+        let best = null;
+        let finished = false;
+        let denied = false;
+        let watchId = null;
+        let timer = null;
+        const finish = () => {
+          if (finished) return;
+          finished = true;
+          if (watchId !== null) navigator.geolocation.clearWatch(watchId);
+          clearTimeout(timer);
+          resolve(best || { error: denied ? "denied" : "unavailable" });
+        };
+        watchId = navigator.geolocation.watchPosition(
+          (p) => {
+            if (!best || p.coords.accuracy < best.accuracy) {
+              best = { lat: p.coords.latitude, lng: p.coords.longitude, accuracy: p.coords.accuracy };
+            }
+            if (best.accuracy <= LOCATION_GOOD_ENOUGH_M) finish();
+          },
+          (err) => {
+            if (err && err.code === 1) { denied = true; finish(); } // الإذن مرفوض: ما فيه فايدة ننتظر
+          },
+          { enableHighAccuracy: true, maximumAge: 0 }
+        );
+        timer = setTimeout(finish, LOCATION_MAX_WAIT_MS);
+      });
+    }
+
+    // نافذة السؤال: هل نحدّث موقع الزيارة إلى موقع المفتش الحالي؟
+    // ترجع { lat, lng } لو اختار "نعم" ونجح التحديد بدقة كافية، وإلا null (لا، أو فشل التحديد: يبقى الموقع السابق)
+    function askUpdateVisitLocation(visit) {
+      return new Promise((resolve) => {
+        const modal = document.getElementById("updateLocationModal");
+        const yesBtn = document.getElementById("updateLocationYesBtn");
+        const noBtn = document.getElementById("updateLocationNoBtn");
+        const statusEl = document.getElementById("updateLocationStatus");
+        const currentEl = document.getElementById("updateLocationCurrent");
+        const mapUrl = visit.location_url || (visit.latitude && visit.longitude ? `https://maps.google.com/?q=${visit.latitude},${visit.longitude}` : null);
+        currentEl.textContent = "";
+        if (mapUrl) {
+          const a = document.createElement("a");
+          a.href = mapUrl;
+          a.target = "_blank";
+          a.rel = "noopener";
+          a.textContent = "عرض على الخريطة";
+          currentEl.appendChild(a);
+        } else {
+          currentEl.textContent = "لا يوجد موقع مسجّل";
+        }
+        statusEl.textContent = "";
+        yesBtn.style.display = "";
+        yesBtn.disabled = false;
+        noBtn.disabled = false;
+        noBtn.textContent = "لا، أبقِ الموقع";
+        const finish = (answer) => {
+          modal.style.display = "none";
+          yesBtn.onclick = null;
+          noBtn.onclick = null;
+          resolve(answer);
+        };
+        noBtn.onclick = () => finish(null);
+        yesBtn.onclick = async () => {
+          yesBtn.disabled = true;
+          noBtn.disabled = true;
+          statusEl.textContent = "جارٍ تحديد موقعك الحالي، ابقَ في مكانك لحظات...";
+          const r = await getBestCurrentPosition();
+          if (r.lat !== undefined && r.accuracy <= LOCATION_MAX_ACCURACY_M) return finish({ lat: r.lat, lng: r.lng });
+          if (r.error === "denied") statusEl.textContent = "إذن تحديد الموقع غير مفعّل بالمتصفح، تم إبقاء الموقع السابق.";
+          else if (r.lat !== undefined) statusEl.textContent = `دقة موقعك الحالي ضعيفة (حوالي ${Math.round(r.accuracy)} متر)، تم إبقاء الموقع السابق.`;
+          else statusEl.textContent = "تعذّر تحديد موقعك الحالي، تم إبقاء الموقع السابق.";
+          yesBtn.style.display = "none";
+          noBtn.disabled = false;
+          noBtn.textContent = "متابعة"; // نكمل حفظ بقية التعديلات
+        };
         modal.style.display = "flex";
       });
     }
@@ -1005,14 +1129,25 @@
       btn.disabled = true;
       try {
         if (editingVisitId) {
-          // زيارة كانت بحالة غير "تمت الزيارة" وتحوّلت إلى "تمت الزيارة": نسأل المفتش هل يحدّث تاريخها لليوم
+          // زيارة كانت بحالة غير "تمت الزيارة" وتحوّلت إلى "تمت الزيارة": نسأل المفتش هل يحدّث تاريخها لليوم، ثم هل يحدّث موقعها لموقعه الحالي
           const before = myVisits.find((v) => v.id === editingVisitId);
           let refreshVisitDate = false;
+          let newLocation = null;
           if (before && !isDoneStatus(before.status_id) && isDoneStatus(status_id)) {
             refreshVisitDate = await askUpdateVisitDate(before.visited_at);
+            // نتخطى سؤال الموقع لو المفتش عدّل رابط الموقع اليدوي في هذا التعديل نفسه (اختار موقعًا بنفسه)
+            if (manualLocationUrl === (before.location_url || null)) {
+              newLocation = await askUpdateVisitLocation(before);
+            }
           }
           const updates = { establishment_name, license_number, neighborhood, street, status_id, area_id, location_url: manualLocationUrl, last_visit_date };
           if (refreshVisitDate) updates.visited_at = new Date().toISOString();
+          if (newLocation) {
+            // الرابط اليدوي له الأولوية على الإحداثيات، فنمسحه حتى يظهر الموقع الجديد
+            updates.latitude = newLocation.lat;
+            updates.longitude = newLocation.lng;
+            updates.location_url = null;
+          }
           if (estFile) {
             updates.establishment_photo_path = await uploadVisitPhoto(estFile, editingVisitInspectorId, editingVisitId, "establishment");
             if (editingOldEstPath && editingOldEstPath !== updates.establishment_photo_path) {
@@ -1204,6 +1339,102 @@
         return true;
       });
     }
+
+    // -------------------------------------------------
+    // التصدير إلى Excel: مكتبة ExcelJS وملف export.js ما نحمّلهم مع الصفحة (ثقيلين)، بل أول مرة يضغط المفتش "تصدير"
+    // -------------------------------------------------
+    let exportLibsPromise = null;
+    function loadScriptOnce(src) {
+      return new Promise((resolve, reject) => {
+        const el = document.createElement("script");
+        el.src = src;
+        el.onload = () => resolve();
+        el.onerror = () => {
+          el.remove();
+          reject(new Error("تعذّر تحميل مكتبة التصدير، تأكد من اتصالك بالإنترنت وأعد المحاولة"));
+        };
+        document.head.appendChild(el);
+      });
+    }
+    function loadExportLibs() {
+      if (typeof ExcelJS !== "undefined" && typeof exportVisitsToExcel === "function") return Promise.resolve();
+      if (!exportLibsPromise) {
+        exportLibsPromise = (async () => {
+          if (typeof ExcelJS === "undefined") await loadScriptOnce("https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js");
+          if (typeof exportVisitsToExcel !== "function") await loadScriptOnce("export.js?v=2");
+        })().catch((e) => {
+          exportLibsPromise = null; // نسمح بإعادة المحاولة
+          throw e;
+        });
+      }
+      return exportLibsPromise;
+    }
+
+    // نص يوضّح الفلاتر الفعّالة وقت التصدير، يُكتب أعلى ورقة "ملخص" بالإكسل
+    function buildFilterSummary() {
+      const period = describeDateRange(periodState);
+
+      const areaId = document.getElementById("filterArea").value;
+      const areaName = areaId ? (areas.find((a) => a.id === areaId) || {}).name || "—" : "الكل";
+
+      const statusId = document.getElementById("filterStatus").value;
+      const statusName = statusId ? (statuses.find((x) => x.id === statusId) || {}).name || "—" : "الكل";
+
+      const hoodSelect = document.getElementById("filterNeighborhood");
+      const hoodName = hoodSelect.value ? hoodSelect.options[hoodSelect.selectedIndex].textContent : "الكل";
+
+      const inspectorName = (myProfile && (myProfile.full_name || myProfile.email)) || "—";
+
+      return `الفترة: ${period} | النطاق: ${areaName} | الحالة: ${statusName} | الحي: ${hoodName} | المفتش: ${inspectorName}`;
+    }
+
+    // زر "تصدير Excel" يفتح نافذة خيارات الصور، والتصدير يبدأ من زر "تصدير" داخلها
+    const exportOptionsModal = document.getElementById("exportOptionsModal");
+    document.getElementById("exportBtn").addEventListener("click", () => {
+      if (getFilteredVisits().length === 0) {
+        alert("لا توجد زيارات مطابقة للفلترة الحالية لتصديرها");
+        return;
+      }
+      exportOptionsModal.style.display = "flex";
+    });
+    document.getElementById("exportCancelBtn").addEventListener("click", () => {
+      exportOptionsModal.style.display = "none";
+    });
+    document.getElementById("exportConfirmBtn").addEventListener("click", async () => {
+      exportOptionsModal.style.display = "none";
+      const statusEl = document.getElementById("exportStatus");
+      const btn = document.getElementById("exportBtn");
+      const visitsToExport = getFilteredVisits(); // نصدّر بالضبط اللي ظاهر بالقائمة بعد الفلترة
+      if (visitsToExport.length === 0) {
+        alert("لا توجد زيارات مطابقة للفلترة الحالية لتصديرها");
+        return;
+      }
+      btn.disabled = true;
+      statusEl.style.display = "block";
+      statusEl.className = "export-status";
+      statusEl.textContent = "جارٍ تجهيز ملف التصدير...";
+      try {
+        await loadExportLibs();
+        const tool = { name: document.getElementById("toolTitle").textContent };
+        const photoOptions = {
+          establishment: document.getElementById("includeEstPhotosToggle").checked,
+          license: document.getElementById("includeLicPhotosToggle").checked,
+        };
+        const filterSummary = buildFilterSummary();
+        await exportVisitsToExcel(tool, visitsToExport, statuses, areas, photoOptions, filterSummary, (done, total) => {
+          statusEl.textContent = total > 0 ? `جارٍ تجهيز الصور... (${done} من ${total})` : "جارٍ تجهيز ملف التصدير...";
+        });
+        statusEl.textContent = "تم التصدير ✓";
+        setTimeout(() => {
+          if (statusEl.textContent === "تم التصدير ✓") statusEl.style.display = "none";
+        }, 3000);
+      } catch (e) {
+        statusEl.className = "export-status error";
+        statusEl.textContent = "تعذّر التصدير: " + (e.message || "");
+      } finally {
+        btn.disabled = false;
+      }
+    });
 
     // سهم عنوان الشهر: رسمة SVG بدل الرموز النصية (◀ تتحول لإيموجي بالآيفون). مفتوح = للأسفل، مقفول = لليسار
     function monthChevron(isOpen) {

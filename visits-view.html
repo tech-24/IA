@@ -53,7 +53,11 @@
 </script>
 
   <div class="main" style="padding-bottom:8px">
-    <h2 id="toolTitle" style="margin:16px 0 12px"></h2>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin:16px 0 12px">
+      <h2 id="toolTitle" style="margin:0"></h2>
+      <!-- تصدير زياراتي (المعروضة بعد الفلترة) إلى Excel: بجانب العنوان، ويظهر فقط في تبويب "زياراتي" -->
+      <button class="secondary" id="exportBtn" style="display:none">تصدير Excel</button>
+    </div>
 
     <!-- تنبيه عدم وجود اسم ثلاثي — يحجب التسجيل لحين إضافته -->
     <div id="noNameNotice" style="display:none">
@@ -158,6 +162,7 @@
 
       <!-- ==================== تبويب زياراتي ==================== -->
       <div id="myVisitsTab" style="display:none">
+        <div class="export-status" id="exportStatus" style="display:none"></div>
         <button id="newVisitBtn" style="width:100%;margin-bottom:12px">+ تسجيل زيارة جديدة</button>
         <div class="success" id="mineToast"></div>
         <div class="field">
@@ -171,9 +176,6 @@
           <select id="filterStatus"><option value="">كل الحالات</option></select>
           <select id="filterNeighborhood"><option value="">كل الأحياء</option></select>
         </div>
-        <!-- تصدير زياراتي (المعروضة بعد الفلترة) إلى Excel -->
-        <button type="button" class="secondary" id="exportBtn" style="width:100%;margin-bottom:12px">تصدير Excel</button>
-        <div class="export-status" id="exportStatus" style="display:none"></div>
         <div id="monthsList"></div>
       </div>
     </div>
@@ -550,6 +552,7 @@
       myVisitsTabBtn.classList.toggle("active", tab === "mine");
       registerTab.style.display = tab === "register" ? "block" : "none";
       myVisitsTab.style.display = tab === "mine" ? "block" : "none";
+      document.getElementById("exportBtn").style.display = tab === "mine" ? "" : "none"; // زر التصدير بجانب العنوان يخص "زياراتي" فقط
       if (tab === "register" && editingVisitId === null) startLocationWatch();
       else stopLocationWatch(); // مغادرة تبويب التسجيل (أو فتح تعديل) توقف المتابعة
       if (tab === "mine") renderMonths();

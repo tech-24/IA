@@ -474,7 +474,7 @@
         return;
       }
 
-      if (!confirm("بعد الحفظ لا يمكن تعديل المحضر، والحذف يكون للمشرف أو المالك فقط. هل تريد حفظ المحضر؟")) return;
+      if (!confirm("لا يمكن تعديل المحضر بعد الحفظ. هل تريد حفظ المحضر؟")) return;
 
       const btn = document.getElementById("saveReportBtn");
       btn.disabled = true;
